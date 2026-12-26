@@ -10,3 +10,8 @@ init: false
 host_network: false
 options: {}
 schema: {}
+
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:speedometer
+panel_title: HACZ Benchmark
