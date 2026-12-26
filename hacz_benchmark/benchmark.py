@@ -18,7 +18,9 @@ def limits():
     resource.setrlimit(resource.RLIMIT_AS, (3*1024**3, 3*1024**3))
     resource.setrlimit(resource.RLIMIT_FSIZE, (128*1024**2, 128*1024**2))
 
-def run(count, expected_sha):
+def run(count, expected_sha, mode="single"):
+    if mode not in ("single", "autofp"):
+        raise ValueError("Invalid run mode")
     version = subprocess.check_output(["suricata", "-V"], text=True).strip()
     if "7.0.10" not in version.split():
         raise ValueError("Required Suricata 7.0.10; found " + version)
@@ -31,11 +33,14 @@ def run(count, expected_sha):
         work = pathlib.Path(d)
         pcap = work / "fixture.pcap"
         packets, octets = generate(pcap, count, 512)
-        args = ["suricata", "-c", "/etc/suricata/suricata.yaml", "-S", str(rules), "-r", str(pcap), "-l", d, "--runmode", "single"]
+        args = ["suricata", "-c", "/etc/suricata/suricata.yaml", "-S", str(rules), "-r", str(pcap), "-l", d, "--runmode", mode]
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
         start = time.monotonic()
         with (work / "console.log").open("wb") as log:
             proc = subprocess.run(args, stdout=log, stderr=subprocess.STDOUT, timeout=60, preexec_fn=limits)
         elapsed = time.monotonic()-start
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        cpu_seconds = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
         if proc.returncode:
             raise RuntimeError("Suricata failed: exit " + str(proc.returncode))
         # Confirm actual decoded packet count from EVE stats; fail closed if absent.
@@ -47,7 +52,7 @@ def run(count, expected_sha):
                     stats.append(event.get("stats", {}).get("decoder", {}))
         if not stats or stats[-1].get("pkts") != packets:
             raise RuntimeError("Decoded packet count not verified")
-        return {"version":version,"rules_sha256":expected_sha,"packets":packets,"frame_bytes":octets,"seconds":elapsed,"mbps":octets*8/elapsed/1e6,"pps":packets/elapsed,"mode":"offline single-thread end-to-end"}
+        return {"version":version,"rules_sha256":expected_sha,"packets":packets,"frame_bytes":octets,"seconds":elapsed,"mbps":octets*8/elapsed/1e6,"pps":packets/elapsed,"mode":mode,"cpu_seconds":cpu_seconds,"cpu_core_percent":100*cpu_seconds/elapsed,"child_peak_rss_kib":after.ru_maxrss}
 
 if __name__ == "__main__":
     # No automatic load generation. Explicit CLI invocation only.
@@ -55,5 +60,6 @@ if __name__ == "__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--count",type=int,required=True)
     p.add_argument("--sha256",required=True)
+    p.add_argument("--mode",choices=["single","autofp"],default="single")
     a=p.parse_args()
-    print(json.dumps(run(a.count,a.sha256)),flush=True)
+    print(json.dumps(run(a.count,a.sha256,a.mode)),flush=True)
