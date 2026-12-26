@@ -1,7 +1,9 @@
 # HACZ Benchmark 0.1.0 – development
 
-Offline benchmark only. No live capture, packet injection, host networking, MQTT, or production configuration changes.
+Offline synthetic UDP PCAP benchmark. No live capture, packet injection, host networking or MQTT. Manual start only.
 
-Before release: pin Suricata 7.0.10, verify identical rules by checksum, use a synthetic PCAP, enforce CPU/memory/time limits, and report decoded bytes, packets, elapsed time and exit status. Offline throughput is not live IDS/IPS throughput.
+Place an authorized copy of the rules at `/share/hacz-benchmark/suricata.rules` and obtain its SHA-256 independently. The add-on mounts share read-only. Open HACZ Benchmark in HA, enter the hash, choose packet count and mode, and start. Refresh to see the result. No production rules are exported automatically.
 
-This scaffold is not installable until the Dockerfile and runner are implemented and tested.
+Results include end-to-end offline throughput, decoded packet count, CPU time and child peak RSS. They do not measure live NIC loss or inline IPS throughput. Synthetic UDP is not representative of all application protocols. The 60-second engine timeout and process resource limits are safeguards, not a guarantee of zero host impact.
+
+Development status: do not deploy until the current CI and ingress tests pass. Production rule import and HA host benchmark require separate verification.
