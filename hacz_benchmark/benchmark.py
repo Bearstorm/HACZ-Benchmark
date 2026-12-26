@@ -1,21 +1,59 @@
+"""Bounded offline benchmark. No live capture or network transmission."""
 import hashlib
 import json
 import pathlib
 import resource
 import subprocess
+import tempfile
 import time
+from fixture import generate
 
-# Fail closed: no benchmark until an explicitly supplied offline fixture
-# and a verified rule snapshot are available.
 ROOT = pathlib.Path("/data")
-def main():
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+def limits():
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 65))
+    resource.setrlimit(resource.RLIMIT_AS, (3*1024**3, 3*1024**3))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (128*1024**2, 128*1024**2))
+
+def run(count, expected_sha):
     version = subprocess.check_output(["suricata", "-V"], text=True).strip()
     if "7.0.10" not in version.split():
-        raise SystemExit("Required Suricata 7.0.10; found " + version)
-    print(json.dumps({"version": version, "status": "ready_for_fixture_validation"}), flush=True)
-    # Development scaffold: deliberately no automatic load generation.
-    while True:
-        time.sleep(60)
+        raise ValueError("Required Suricata 7.0.10; found " + version)
+    rules = ROOT / "suricata.rules"
+    if not rules.is_file() or rules.stat().st_size > 128*1024**2:
+        raise ValueError("Missing or oversized rules snapshot")
+    if digest(rules) != expected_sha.lower():
+        raise ValueError("Rules checksum mismatch")
+    with tempfile.TemporaryDirectory(dir=ROOT) as d:
+        work = pathlib.Path(d)
+        pcap = work / "fixture.pcap"
+        packets, octets = generate(pcap, count, 512)
+        args = ["suricata", "-c", "/etc/suricata/suricata.yaml", "-S", str(rules), "-r", str(pcap), "-l", d, "--runmode", "single"]
+        start = time.monotonic()
+        with (work / "console.log").open("wb") as log:
+            proc = subprocess.run(args, stdout=log, stderr=subprocess.STDOUT, timeout=60, preexec_fn=limits)
+        elapsed = time.monotonic()-start
+        if proc.returncode:
+            raise RuntimeError("Suricata failed: exit " + str(proc.returncode))
+        # Confirm actual decoded packet count from EVE stats; fail closed if absent.
+        stats = []
+        with (work / "eve.json").open() as f:
+            for line in f:
+                event = json.loads(line)
+                if event.get("event_type") == "stats":
+                    stats.append(event.get("stats", {}).get("decoder", {}))
+        if not stats or stats[-1].get("pkts") != packets:
+            raise RuntimeError("Decoded packet count not verified")
+        return {"version":version,"rules_sha256":expected_sha,"packets":packets,"frame_bytes":octets,"seconds":elapsed,"mbps":octets*8/elapsed/1e6,"pps":packets/elapsed,"mode":"offline single-thread end-to-end"}
 
 if __name__ == "__main__":
-    main()
+    # No automatic load generation. Explicit CLI invocation only.
+    import argparse
+    p=argparse.ArgumentParser()
+    p.add_argument("--count",type=int,required=True)
+    p.add_argument("--sha256",required=True)
+    a=p.parse_args()
+    print(json.dumps(run(a.count,a.sha256)),flush=True)
