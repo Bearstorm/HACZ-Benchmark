@@ -10,8 +10,8 @@ jobs:
       - run: docker run --rm --entrypoint suricata hacz-benchmark:ci -V | grep -E '(^|[[:space:]])7\.0\.10([[:space:]]|$)'
       - name: Offline engine smoke test
         run: |
-          mkdir -p fixture-data
-          printf '%s\n' 'alert udp any any -> any 8080 (msg:"Synthetic benchmark"; sid:1000001; rev:1;)' > fixture-data/suricata.rules
-          SHA=$(sha256sum fixture-data/suricata.rules | cut -d' ' -f1)
-          docker run --rm --network none -v "$PWD/fixture-data:/data" --entrypoint python3 hacz-benchmark:ci /benchmark.py --count 1000 --sha256 "$SHA" --mode single
-          docker run --rm --network none -v "$PWD/fixture-data:/data" --entrypoint python3 hacz-benchmark:ci /benchmark.py --count 1000 --sha256 "$SHA" --mode autofp
+          mkdir -p fixture-data fixture-share/hacz-benchmark
+          printf '%s\n' 'alert udp any any -> any 8080 (msg:"Synthetic benchmark"; sid:1000001; rev:1;)' > fixture-share/hacz-benchmark/suricata.rules
+          SHA=$(sha256sum fixture-share/hacz-benchmark/suricata.rules | cut -d' ' -f1)
+          docker run --rm --network none -v "$PWD/fixture-data:/data" -v "$PWD/fixture-share:/share:ro" --entrypoint python3 hacz-benchmark:ci /benchmark.py --count 1000 --sha256 "$SHA" --mode single
+          docker run --rm --network none -v "$PWD/fixture-data:/data" -v "$PWD/fixture-share:/share:ro" --entrypoint python3 hacz-benchmark:ci /benchmark.py --count 1000 --sha256 "$SHA" --mode autofp
