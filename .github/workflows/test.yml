@@ -52,3 +52,10 @@ jobs:
           else:
               raise AssertionError('Job timeout')
           PY
+      - name: Isolated LAN test
+        run: |
+          docker network create --internal bench-ci
+          docker run -d --name bench-peer --network bench-ci --entrypoint iperf3 hacz-benchmark:ci -s
+          trap 'docker rm -f bench-peer; docker network rm bench-ci' EXIT
+          PEER=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' bench-peer)
+          docker run --rm --network bench-ci --entrypoint python3 hacz-benchmark:ci /network_test.py --target "$PEER" --capacity 100 --percent 20 --duration 2
