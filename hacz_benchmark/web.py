@@ -1,23 +1,50 @@
-"""Read-only ingress status for development; execution remains explicit CLI."""
+"""Ingress UI; one bounded offline job, explicit POST with CSRF nonce."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import html
-import pathlib
+import html, json, pathlib, secrets, threading, subprocess
+from urllib.parse import parse_qs
+
+LOCK=threading.Lock()
+NONCE=secrets.token_urlsafe(32)
+STATE={"status":"idle"}
+ROOT=pathlib.Path("/data")
+def job(count, mode, sha):
+    global STATE
+    try:
+        p=subprocess.run(["python3","/benchmark.py","--count",str(count),"--mode",mode,"--sha256",sha],capture_output=True,text=True,timeout=100)
+        STATE={"status":"complete","result":json.loads(p.stdout)} if p.returncode==0 else {"status":"failed","error":p.stderr[-1500:]}
+    except Exception as e:
+        STATE={"status":"failed","error":str(e)}
+    finally:
+        LOCK.release()
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/":
-            self.send_error(404)
-            return
-        body = """<!doctype html><html lang="sk"><meta charset="utf-8"><title>HACZ Benchmark</title>
-        <h1>HACZ Benchmark 0.1.0</h1><p>Vývojová verzia – offline test.</p>
-        <p>Spúšťanie cez web zatiaľ nie je povolené. Vyžaduje overený súbor pravidiel a bezpečnostné testy.</p></html>"""
+            self.send_error(404); return
+        body='<!doctype html><html lang="sk"><meta charset="utf-8"><title>HACZ Benchmark</title><h1>HACZ Benchmark 0.1.0</h1><p>Offline test; vyžaduje /data/suricata.rules.</p><form method="post" action="./"><input type="hidden" name="nonce" value="'+NONCE+'"><label>SHA-256 pravidiel <input name="sha" required pattern="[a-fA-F0-9]{64}"></label><label>Pakety <select name="count"><option>1000</option><option>10000</option><option>100000</option></select></label><select name="mode"><option>single</option><option>autofp</option></select><button>Spustiť test</button></form><pre>'+html.escape(json.dumps(STATE,indent=2,ensure_ascii=False))+'</pre><a href="./">Obnoviť výsledok</a></html>'
         data=body.encode()
         self.send_response(200)
         self.send_header("Content-Type","text/html; charset=utf-8")
-        self.send_header("Content-Length",str(len(data)))
         self.send_header("Cache-Control","no-store")
-        self.end_headers()
-        self.wfile.write(data)
+        self.send_header("Content-Length",str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+    def do_POST(self):
+        if self.path != "/": self.send_error(404); return
+        try:
+            n=int(self.headers.get("Content-Length","0"))
+            if not 0<n<=2048: raise ValueError()
+            p=parse_qs(self.rfile.read(n).decode(),strict_parsing=True)
+            if not secrets.compare_digest(p["nonce"][0],NONCE): self.send_error(403); return
+            count=int(p["count"][0]); mode=p["mode"][0]; sha=p["sha"][0].lower()
+            if count not in (1000,10000,100000) or mode not in ("single","autofp") or len(sha)!=64 or any(x not in "0123456789abcdef" for x in sha): raise ValueError()
+        except (ValueError,KeyError,UnicodeError):
+            self.send_error(400); return
+        if not (ROOT/"suricata.rules").is_file(): self.send_error(409,"Rules missing"); return
+        if not LOCK.acquire(blocking=False): self.send_error(409,"Benchmark running"); return
+        global STATE
+        STATE={"status":"running"}
+        threading.Thread(target=job,args=(count,mode,sha),daemon=True).start()
+        self.send_response(303); self.send_header("Location","./"); self.end_headers()
 
 if __name__=="__main__":
     ThreadingHTTPServer(("0.0.0.0",8099),Handler).serve_forever()
