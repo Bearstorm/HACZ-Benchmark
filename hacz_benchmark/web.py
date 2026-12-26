@@ -7,10 +7,10 @@ LOCK=threading.Lock()
 NONCE=secrets.token_urlsafe(32)
 STATE={"status":"idle"}
 ROOT=pathlib.Path("/data")
-def job(count, mode, sha):
+def job(count, mode, sha, load):
     global STATE
     try:
-        p=subprocess.run(["python3","/benchmark.py","--count",str(count),"--mode",mode,"--sha256",sha],capture_output=True,text=True,timeout=100)
+        p=subprocess.run(["python3","/benchmark.py","--count",str(count),"--mode",mode,"--sha256",sha,"--load",str(load)],capture_output=True,text=True,timeout=100)
         STATE={"status":"complete","result":json.loads(p.stdout)} if p.returncode==0 else {"status":"failed","error":p.stderr[-1500:]}
     except Exception as e:
         STATE={"status":"failed","error":str(e)}
@@ -21,7 +21,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/":
             self.send_error(404); return
-        body='<!doctype html><html lang="sk"><meta charset="utf-8"><title>HACZ Benchmark</title><h1>HACZ Benchmark 0.1.0</h1><p>Offline test; vyžaduje /share/hacz-benchmark/suricata.rules.</p><form method="post" action="./"><input type="hidden" name="nonce" value="'+NONCE+'"><label>SHA-256 pravidiel <input name="sha" required pattern="[a-fA-F0-9]{64}"></label><label>Pakety <select name="count"><option>1000</option><option>10000</option><option>100000</option></select></label><select name="mode"><option>single</option><option>autofp</option></select><button>Spustiť test</button></form><pre>'+html.escape(json.dumps(STATE,indent=2,ensure_ascii=False))+'</pre><a href="./">Obnoviť výsledok</a></html>'
+        body='<!doctype html><html lang="sk"><meta charset="utf-8"><title>HACZ Benchmark</title><h1>HACZ Benchmark 0.1.0</h1><p>Offline test; vyžaduje /share/hacz-benchmark/suricata.rules.</p><form method="post" action="./"><input type="hidden" name="nonce" value="'+NONCE+'"><label>SHA-256 pravidiel <input name="sha" required pattern="[a-fA-F0-9]{64}"></label><label>Pakety <select name="count"><option>1000</option><option>10000</option><option>100000</option></select></label><select name="mode"><option>single</option><option>autofp</option></select><label>Limit logických CPU <select name="load"><option value="20">20 %</option><option value="50">50 %</option><option value="100">Full (100 %)</option></select></label><button>Spustiť test</button></form><pre>'+html.escape(json.dumps(STATE,indent=2,ensure_ascii=False))+'</pre><a href="./">Obnoviť výsledok</a></html>'
         data=body.encode()
         self.send_response(200)
         self.send_header("Content-Type","text/html; charset=utf-8")
@@ -35,15 +35,15 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=2048: raise ValueError()
             p=parse_qs(self.rfile.read(n).decode(),strict_parsing=True)
             if not secrets.compare_digest(p["nonce"][0],NONCE): self.send_error(403); return
-            count=int(p["count"][0]); mode=p["mode"][0]; sha=p["sha"][0].lower()
-            if count not in (1000,10000,100000) or mode not in ("single","autofp") or len(sha)!=64 or any(x not in "0123456789abcdef" for x in sha): raise ValueError()
+            load=int(p.get("load",["20"])[0]); count=int(p["count"][0]); mode=p["mode"][0]; sha=p["sha"][0].lower()
+            if load not in (20,50,100) or count not in (1000,10000,100000) or mode not in ("single","autofp") or len(sha)!=64 or any(x not in "0123456789abcdef" for x in sha): raise ValueError()
         except (ValueError,KeyError,UnicodeError):
             self.send_error(400); return
         if not pathlib.Path("/share/hacz-benchmark/suricata.rules").is_file(): self.send_error(409,"Rules missing"); return
         if not LOCK.acquire(blocking=False): self.send_error(409,"Benchmark running"); return
         global STATE
         STATE={"status":"running"}
-        threading.Thread(target=job,args=(count,mode,sha),daemon=True).start()
+        threading.Thread(target=job,args=(count,mode,sha,load),daemon=True).start()
         self.send_response(303); self.send_header("Location","./"); self.end_headers()
 
 if __name__=="__main__":
