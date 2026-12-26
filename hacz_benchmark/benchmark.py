@@ -24,7 +24,7 @@ def run(count, expected_sha, mode="single"):
     version = subprocess.check_output(["suricata", "-V"], text=True).strip()
     if "7.0.10" not in version.split():
         raise ValueError("Required Suricata 7.0.10; found " + version)
-    rules = ROOT / "suricata.rules"
+    rules = pathlib.Path("/share/hacz-benchmark/suricata.rules")
     if not rules.is_file() or rules.stat().st_size > 128*1024**2:
         raise ValueError("Missing or oversized rules snapshot")
     if digest(rules) != expected_sha.lower():
