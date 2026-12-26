@@ -15,3 +15,40 @@ jobs:
           SHA=$(sha256sum fixture-share/hacz-benchmark/suricata.rules | cut -d' ' -f1)
           docker run --rm --network none -v "$PWD/fixture-data:/data" -v "$PWD/fixture-share:/share:ro" --entrypoint python3 hacz-benchmark:ci /benchmark.py --count 1000 --sha256 "$SHA" --mode single
           docker run --rm --network none -v "$PWD/fixture-data:/data" -v "$PWD/fixture-share:/share:ro" --entrypoint python3 hacz-benchmark:ci /benchmark.py --count 1000 --sha256 "$SHA" --mode autofp
+      - name: Ingress HTTP smoke test
+        run: |
+          docker run -d --name benchmark-web -p 127.0.0.1:8099:8099 -v "$PWD/fixture-data:/data" -v "$PWD/fixture-share:/share:ro" hacz-benchmark:ci
+          trap 'docker logs benchmark-web; docker rm -f benchmark-web' EXIT
+          python3 - <<'PY'
+          import urllib.request, urllib.error, urllib.parse, re, time, hashlib
+          url='http://127.0.0.1:8099/'
+          for i in range(30):
+              try:
+                  page=urllib.request.urlopen(url).read().decode()
+                  break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise RuntimeError('Web unavailable')
+          nonce=re.search(r'name="nonce" value="([^"]+)"',page)[1]
+          sha=hashlib.sha256(open('fixture-share/hacz-benchmark/suricata.rules','rb').read()).hexdigest()
+          def post(n, count):
+              return urllib.request.urlopen(url,urllib.parse.urlencode(dict(nonce=n,count=count,mode='single',sha=sha)).encode())
+          for n,count,status in [('bad',1000,403),(nonce,999999,400)]:
+              try:
+                  post(n,count)
+                  raise AssertionError('Invalid request accepted')
+              except urllib.error.HTTPError as e:
+                  assert e.code==status,e.code
+          post(nonce,1000)
+          for i in range(100):
+              page=urllib.request.urlopen(url).read().decode()
+              if '&quot;complete&quot;' in page:
+                  assert '&quot;packets&quot;: 1000' in page
+                  break
+              if '&quot;failed&quot;' in page:
+                  raise AssertionError(page)
+              time.sleep(1)
+          else:
+              raise AssertionError('Job timeout')
+          PY
