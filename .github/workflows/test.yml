@@ -1,0 +1,10 @@
+name: Benchmark CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s hacz_benchmark -p 'test_*.py'
+      - run: docker build -t hacz-benchmark:ci hacz_benchmark
+      - run: docker run --rm --entrypoint suricata hacz-benchmark:ci -V | grep -E '(^|[[:space:]])7\.0\.10([[:space:]]|$)'
