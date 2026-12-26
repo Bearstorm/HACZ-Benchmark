@@ -1,7 +1,7 @@
 name: HACZ Benchmark
 version: '0.1.0'
 slug: hacz_benchmark
-description: Isolated offline Suricata performance benchmark (development)
+description: Manual offline and LAN throughput benchmark (development)
 arch:
   - amd64
 startup: application
